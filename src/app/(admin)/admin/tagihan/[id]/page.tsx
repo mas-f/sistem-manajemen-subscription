@@ -5,6 +5,10 @@ import { Suspense } from "react";
 import { ArrowLeft } from "lucide-react";
 import { InvoiceDetailActions } from "@/components/admin/invoices/invoice-detail-actions";
 import { InvoiceStatusBadge } from "@/components/admin/invoices/invoice-status-badge";
+import {
+  PaymentVerificationCard,
+  type AdminProofItem,
+} from "@/components/admin/invoices/payment-verification-card";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -40,8 +44,9 @@ async function InvoiceDetailContent({
       client: {
         select: { id: true, name: true, picName: true, email: true, whatsapp: true },
       },
-      project: { select: { id: true, name: true } },
+      project: { select: { id: true, name: true, serviceStatus: true } },
       lineItems: { orderBy: { createdAt: "asc" } },
+      paymentProofs: { orderBy: { createdAt: "desc" } },
       verifiedBy: { select: { name: true, email: true } },
     },
   });
@@ -58,6 +63,20 @@ async function InvoiceDetailContent({
   const totalCost = decimalToNumber(invoice.totalCostAmount);
   const paymentFee = decimalToNumber(invoice.paymentFeeAmount);
   const grossMargin = subtotal - totalCost - paymentFee;
+
+  const proofItems: AdminProofItem[] = invoice.paymentProofs.map((p) => ({
+    id: p.id,
+    transferAmount: decimalToNumber(p.transferAmount),
+    senderBank: p.senderBank,
+    senderName: p.senderName,
+    transferDate: p.transferDate.toISOString(),
+    fileName: p.fileName,
+    mimeType: p.mimeType,
+    notes: p.notes,
+    status: p.status,
+    rejectionReason: p.rejectionReason,
+    createdAt: p.createdAt.toISOString(),
+  }));
 
   return (
     <div className="space-y-6">
@@ -105,8 +124,16 @@ async function InvoiceDetailContent({
       )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* Rincian Item */}
+        {/* Rincian Item & Verifikasi Pembayaran */}
         <div className="space-y-6 lg:col-span-2">
+          <PaymentVerificationCard
+            invoiceId={invoice.id}
+            invoiceNo={invoice.invoiceNo}
+            invoiceStatus={invoice.status}
+            projectServiceStatus={invoice.project?.serviceStatus ?? null}
+            proofs={proofItems}
+          />
+
           <Card className="bg-white border border-slate-200 rounded-lg shadow-none">
             <CardHeader className="pb-3">
               <h2 className="text-sm font-semibold text-slate-900">

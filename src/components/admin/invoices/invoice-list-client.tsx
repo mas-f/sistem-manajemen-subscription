@@ -149,7 +149,14 @@ export function InvoiceListClient({ invoices }: { invoices: InvoiceListRow[] }) 
               )}
             >
               <span>{tab.label}</span>
-              <span className="font-mono text-[11px] tabular-nums opacity-75">
+              <span
+                className={cn(
+                  "rounded px-1.5 py-0.2 font-mono text-[11px] tabular-nums",
+                  tab.key === "WAITING_VERIFICATION" && counts[tab.key] > 0
+                    ? "border border-[#FDE68A] bg-[#FFFBEB] font-semibold text-[#92400E]"
+                    : "opacity-75",
+                )}
+              >
                 {counts[tab.key]}
               </span>
             </button>
