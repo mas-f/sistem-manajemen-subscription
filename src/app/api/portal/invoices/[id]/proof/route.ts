@@ -111,6 +111,20 @@ export async function POST(
   const meta = parsedMeta.data;
 
   const createdProof = await prisma.$transaction(async (tx) => {
+    // Kunci transisi status secara atomik agar unggah ganda bersamaan tidak membuat duplikat PENDING
+    const locked = await tx.invoice.updateMany({
+      where: {
+        id: invoice.id,
+        clientId: clientUser.clientId,
+        status: "UNPAID",
+      },
+      data: { status: "WAITING_VERIFICATION" },
+    });
+
+    if (locked.count !== 1) {
+      return null;
+    }
+
     const proof = await tx.paymentProof.create({
       data: {
         invoiceId: invoice.id,
@@ -127,11 +141,6 @@ export async function POST(
         status: "PENDING",
       },
       select: { id: true },
-    });
-
-    await tx.invoice.update({
-      where: { id: invoice.id },
-      data: { status: "WAITING_VERIFICATION" },
     });
 
     await tx.auditLog.create({
@@ -154,6 +163,16 @@ export async function POST(
 
     return proof;
   });
+
+  if (!createdProof) {
+    return NextResponse.json(
+      {
+        error:
+          "Bukti transfer untuk tagihan ini sudah diunggah atau status tagihan telah berubah.",
+      },
+      { status: 409 },
+    );
+  }
 
   revalidatePath("/portal");
   revalidatePath("/portal/tagihan");

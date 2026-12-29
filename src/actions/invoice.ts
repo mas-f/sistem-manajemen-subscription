@@ -94,6 +94,39 @@ export async function createInvoiceAction(
     return { success: false, error: "Klien tidak ditemukan." };
   }
 
+  // Validasi integritas lintas entitas: proyek harus milik klien yang dipilih
+  if (data.projectId) {
+    const project = await prisma.project.findFirst({
+      where: { id: data.projectId, clientId: data.clientId },
+      select: { id: true },
+    });
+    if (!project) {
+      return {
+        success: false,
+        error: "Proyek yang dipilih tidak sesuai dengan klien tersebut.",
+      };
+    }
+  }
+
+  // Validasi setiap subscriptionItemId milik klien yang dipilih
+  const subIds = data.lines
+    .map((l) => l.subscriptionItemId)
+    .filter((id): id is string => Boolean(id));
+  if (subIds.length > 0) {
+    const validSubs = await prisma.subscriptionItem.count({
+      where: {
+        id: { in: subIds },
+        project: { clientId: data.clientId },
+      },
+    });
+    if (validSubs !== new Set(subIds).size) {
+      return {
+        success: false,
+        error: "Item langganan tidak sesuai dengan klien yang dipilih.",
+      };
+    }
+  }
+
   const totals = calculateInvoiceTotals({
     lines: data.lines.map((l) => ({
       quantity: l.quantity,

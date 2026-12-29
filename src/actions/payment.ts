@@ -95,9 +95,12 @@ export async function confirmInvoicePaidAction(input: {
       };
     }
 
-    // 1. Update Invoice -> PAID
-    await tx.invoice.update({
-      where: { id: invoice.id },
+    // 1. Update Invoice -> PAID secara atomik (tahan double-click / race condition)
+    const updatedInvoice = await tx.invoice.updateMany({
+      where: {
+        id: invoice.id,
+        status: { in: ["WAITING_VERIFICATION", "UNPAID"] },
+      },
       data: {
         status: "PAID",
         paidAt: now,
@@ -105,6 +108,14 @@ export async function confirmInvoicePaidAction(input: {
         paymentFeeAmount: roundedFee,
       },
     });
+
+    if (updatedInvoice.count !== 1) {
+      return {
+        ok: false as const,
+        error:
+          "Invoice sudah diproses sebelumnya atau statusnya telah berubah.",
+      };
+    }
 
     // 2. Tandai seluruh PaymentProof PENDING menjadi APPROVED
     if (invoice.paymentProofs.length > 0) {
@@ -323,21 +334,30 @@ export async function rejectPaymentProofAction(input: {
     };
   }
 
-  await prisma.$transaction([
-    prisma.paymentProof.update({
-      where: { id: proof.id },
+  const rejected = await prisma.$transaction(async (tx) => {
+    const updatedProof = await tx.paymentProof.updateMany({
+      where: { id: proof.id, status: "PENDING" },
       data: {
         status: "REJECTED",
         rejectionReason,
         reviewedById: admin.id,
         reviewedAt: now,
       },
-    }),
-    prisma.invoice.update({
-      where: { id: proof.invoice.id },
+    });
+
+    if (updatedProof.count !== 1) {
+      return false;
+    }
+
+    await tx.invoice.updateMany({
+      where: {
+        id: proof.invoice.id,
+        status: "WAITING_VERIFICATION",
+      },
       data: { status: "UNPAID" },
-    }),
-    prisma.auditLog.create({
+    });
+
+    await tx.auditLog.create({
       data: {
         actorUserId: admin.id,
         actorLabel: admin.email,
@@ -356,8 +376,17 @@ export async function rejectPaymentProofAction(input: {
         },
         reason: rejectionReason,
       },
-    }),
-  ]);
+    });
+
+    return true;
+  });
+
+  if (!rejected) {
+    return {
+      success: false,
+      error: "Bukti transfer ini sudah pernah diproses sebelumnya.",
+    };
+  }
 
   // Best-effort: kirim email alasan penolakan bukti transfer
   try {
