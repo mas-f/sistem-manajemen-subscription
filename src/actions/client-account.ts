@@ -134,3 +134,122 @@ export async function createClientPortalAccount(
     temporaryPassword,
   };
 }
+
+export type ResetPasswordResult =
+  | { success: true; email: string; temporaryPassword: string }
+  | { success: false; error: string };
+
+/**
+ * Reset kata sandi sementara untuk akun portal klien.
+ * Otomatis mengaktifkan `mustChangePassword = true` dan mencatat ke `AuditLog`.
+ */
+export async function resetClientAccountPasswordAction(
+  userId: string,
+): Promise<ResetPasswordResult> {
+  const admin = await requireAdmin();
+
+  const targetUser = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      email: true,
+      role: true,
+      clientId: true,
+    },
+  });
+
+  if (!targetUser || targetUser.role !== "CLIENT") {
+    return { success: false, error: "Akun portal klien tidak ditemukan." };
+  }
+
+  const temporaryPassword = generateTemporaryPassword(12);
+  const passwordHash = await hashPassword(temporaryPassword);
+
+  await prisma.$transaction([
+    prisma.user.update({
+      where: { id: targetUser.id },
+      data: {
+        passwordHash,
+        mustChangePassword: true,
+      },
+    }),
+    prisma.auditLog.create({
+      data: {
+        actorUserId: admin.id,
+        actorLabel: admin.email,
+        action: "CLIENT_PORTAL_PASSWORD_RESET",
+        entityType: "User",
+        entityId: targetUser.id,
+        afterJson: {
+          email: targetUser.email,
+          mustChangePassword: true,
+        },
+      },
+    }),
+  ]);
+
+  if (targetUser.clientId) {
+    revalidatePath(`/admin/klien/${targetUser.clientId}`);
+  }
+
+  return {
+    success: true,
+    email: targetUser.email,
+    temporaryPassword,
+  };
+}
+
+export type ToggleAccountActiveResult =
+  | { success: true }
+  | { success: false; error: string };
+
+/**
+ * Aktifkan atau nonaktifkan akun portal klien, dicatat ke `AuditLog`.
+ */
+export async function toggleClientAccountActiveAction(
+  userId: string,
+  nextActive: boolean,
+): Promise<ToggleAccountActiveResult> {
+  const admin = await requireAdmin();
+
+  const targetUser = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      email: true,
+      role: true,
+      clientId: true,
+      isActive: true,
+    },
+  });
+
+  if (!targetUser || targetUser.role !== "CLIENT") {
+    return { success: false, error: "Akun portal klien tidak ditemukan." };
+  }
+
+  await prisma.$transaction([
+    prisma.user.update({
+      where: { id: targetUser.id },
+      data: { isActive: nextActive },
+    }),
+    prisma.auditLog.create({
+      data: {
+        actorUserId: admin.id,
+        actorLabel: admin.email,
+        action: nextActive
+          ? "CLIENT_PORTAL_ACCOUNT_ACTIVATED"
+          : "CLIENT_PORTAL_ACCOUNT_DEACTIVATED",
+        entityType: "User",
+        entityId: targetUser.id,
+        beforeJson: { email: targetUser.email, isActive: targetUser.isActive },
+        afterJson: { email: targetUser.email, isActive: nextActive },
+      },
+    }),
+  ]);
+
+  if (targetUser.clientId) {
+    revalidatePath(`/admin/klien/${targetUser.clientId}`);
+  }
+
+  return { success: true };
+}
