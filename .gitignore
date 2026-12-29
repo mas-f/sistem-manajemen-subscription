@@ -34,6 +34,9 @@ yarn-error.log*
 .env*
 !.env.example
 
+# local dev uploads (private storage outside /public)
+/.uploads/
+
 # vercel
 .vercel
 
