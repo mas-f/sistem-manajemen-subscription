@@ -22,7 +22,12 @@ export const metadata: Metadata = {
   title: "Detail Klien",
 };
 
-async function ClientDetailContent({ id }: { id: string }) {
+async function ClientDetailContent({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
   await requireAdmin();
 
   const [client, settings, infraAssets] = await Promise.all([
@@ -268,13 +273,11 @@ async function ClientDetailContent({ id }: { id: string }) {
   );
 }
 
-export default async function AdminClientDetailPage({
+export default function AdminClientDetailPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const { id } = await params;
-
   return (
     <Suspense
       fallback={
@@ -285,7 +288,7 @@ export default async function AdminClientDetailPage({
         </div>
       }
     >
-      <ClientDetailContent id={id} />
+      <ClientDetailContent params={params} />
     </Suspense>
   );
 }

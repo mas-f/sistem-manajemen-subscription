@@ -1,6 +1,7 @@
 "use client";
 
 import { useTransition } from "react";
+import Link from "next/link";
 import { ExternalLink, FolderKanban, ReceiptText, Server } from "lucide-react";
 import { toast } from "sonner";
 import { toggleSubscriptionItemActiveAction } from "@/actions/project";
@@ -452,7 +453,12 @@ export function ClientDetailTabs({
                     className="border-slate-100 hover:bg-slate-50/70"
                   >
                     <TableCell className="py-3 font-mono text-xs font-medium text-slate-900">
-                      {inv.invoiceNo}
+                      <Link
+                        href={`/admin/tagihan/${inv.id}`}
+                        className="hover:text-primary hover:underline"
+                      >
+                        {inv.invoiceNo}
+                      </Link>
                     </TableCell>
                     <TableCell className="py-3 font-mono text-xs tabular-nums text-slate-600">
                       {formatDateId(inv.issueDate)}

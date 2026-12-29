@@ -18,10 +18,10 @@ export const proxy = auth((req) => {
   const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
   const isPortalRoute =
     pathname === "/portal" || pathname.startsWith("/portal/");
+  const isInvoicePrintRoute = pathname.startsWith("/invoice/");
   const isLoginRoute = pathname === "/login";
   const isChangePasswordRoute = pathname === "/ganti-password";
 
-  // Proteksi API Admin
   if (isAdminApi) {
     if (!isLoggedIn) {
       return NextResponse.json(
@@ -44,7 +44,6 @@ export const proxy = auth((req) => {
     return NextResponse.next();
   }
 
-  // Proteksi API Portal Klien
   if (isPortalApi) {
     if (!isLoggedIn) {
       return NextResponse.json(
@@ -67,7 +66,6 @@ export const proxy = auth((req) => {
     return NextResponse.next();
   }
 
-  // Halaman ganti password hanya untuk pengguna yang sudah login
   if (isChangePasswordRoute) {
     if (!isLoggedIn) {
       return NextResponse.redirect(new URL("/login", nextUrl));
@@ -75,7 +73,6 @@ export const proxy = auth((req) => {
     return NextResponse.next();
   }
 
-  // Pengguna yang sudah login mengakses /login -> arahkan ke tujuan sesuai role
   if (isLoginRoute && isLoggedIn) {
     if (mustChangePassword) {
       return NextResponse.redirect(new URL("/ganti-password", nextUrl));
@@ -84,7 +81,6 @@ export const proxy = auth((req) => {
     return NextResponse.redirect(new URL(destination, nextUrl));
   }
 
-  // Proteksi halaman Admin
   if (isAdminRoute) {
     if (!isLoggedIn) {
       return NextResponse.redirect(new URL("/login", nextUrl));
@@ -98,7 +94,6 @@ export const proxy = auth((req) => {
     return NextResponse.next();
   }
 
-  // Proteksi halaman Portal Klien
   if (isPortalRoute) {
     if (!isLoggedIn) {
       return NextResponse.redirect(new URL("/login", nextUrl));
@@ -108,6 +103,16 @@ export const proxy = auth((req) => {
     }
     if (role !== "CLIENT") {
       return NextResponse.redirect(new URL("/admin", nextUrl));
+    }
+    return NextResponse.next();
+  }
+
+  if (isInvoicePrintRoute) {
+    if (!isLoggedIn) {
+      return NextResponse.redirect(new URL("/login", nextUrl));
+    }
+    if (mustChangePassword) {
+      return NextResponse.redirect(new URL("/ganti-password", nextUrl));
     }
     return NextResponse.next();
   }

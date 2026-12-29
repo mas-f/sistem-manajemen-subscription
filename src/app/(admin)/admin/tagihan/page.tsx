@@ -1,43 +1,45 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { ReceiptText } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
+import {
+  InvoiceListClient,
+  type InvoiceListRow,
+} from "@/components/admin/invoices/invoice-list-client";
 import { Skeleton } from "@/components/ui/skeleton";
 import { requireAdmin } from "@/lib/auth-guard";
+import { getDisplayInvoiceStatus } from "@/lib/invoice-calc";
+import { decimalToNumber } from "@/lib/money";
+import { prisma } from "@/lib/prisma";
 
 export const metadata: Metadata = {
   title: "Tagihan & Verifikasi",
 };
 
-async function BillingPlaceholderContent() {
+async function BillingListContent() {
   await requireAdmin();
 
-  return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight text-slate-900">
-          Tagihan &amp; Verifikasi
-        </h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Penerbitan invoice berulang/add-on, verifikasi bukti transfer manual,
-          dan kuitansi PDF akan dilengkapi pada Fase 3–4.
-        </p>
-      </div>
+  const invoices = await prisma.invoice.findMany({
+    orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }],
+    include: {
+      client: { select: { id: true, name: true } },
+      project: { select: { name: true } },
+    },
+  });
 
-      <Card className="bg-white border border-slate-200 rounded-lg shadow-none">
-        <CardContent className="flex flex-col items-center justify-center py-12 text-center">
-          <ReceiptText className="size-5 text-slate-400" />
-          <p className="mt-2 text-sm font-medium text-slate-900">
-            Modul Penagihan Siap Dikembangkan
-          </p>
-          <p className="mt-1 max-w-md text-xs text-slate-500">
-            Data klien, proyek, aset infrastruktur, dan item langganan dari Fase
-            2 sudah terhubung untuk pembuatan invoice di Fase 3.
-          </p>
-        </CardContent>
-      </Card>
-    </div>
-  );
+  const now = new Date();
+  const rows: InvoiceListRow[] = invoices.map((inv) => ({
+    id: inv.id,
+    invoiceNo: inv.invoiceNo,
+    clientId: inv.clientId,
+    clientName: inv.client.name,
+    projectName: inv.project?.name ?? null,
+    displayStatus: getDisplayInvoiceStatus(inv.status, inv.dueDate, now),
+    issueDate: inv.issueDate.toISOString(),
+    dueDate: inv.dueDate.toISOString(),
+    totalAmount: decimalToNumber(inv.totalAmount),
+    taxEnabled: inv.taxEnabled,
+  }));
+
+  return <InvoiceListClient invoices={rows} />;
 }
 
 export default function AdminBillingPage() {
@@ -46,11 +48,11 @@ export default function AdminBillingPage() {
       fallback={
         <div className="space-y-6">
           <Skeleton className="h-8 w-52 bg-slate-200" />
-          <Skeleton className="h-44 w-full rounded-lg bg-slate-200" />
+          <Skeleton className="h-64 w-full rounded-lg bg-slate-200" />
         </div>
       }
     >
-      <BillingPlaceholderContent />
+      <BillingListContent />
     </Suspense>
   );
 }
