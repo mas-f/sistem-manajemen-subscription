@@ -26,6 +26,7 @@ function getPageSectionTitle(pathname: string): string {
   if (pathname.startsWith("/admin/klien")) return "Klien & Proyek";
   if (pathname.startsWith("/admin/infrastruktur")) return "Infrastruktur";
   if (pathname.startsWith("/admin/tagihan")) return "Tagihan & Verifikasi";
+  if (pathname.startsWith("/admin/notifikasi")) return "Log Notifikasi";
   if (pathname.startsWith("/admin/audit")) return "Log Audit";
   if (pathname.startsWith("/admin/pengaturan")) return "Pengaturan";
   return "Panel Admin";

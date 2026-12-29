@@ -9,6 +9,11 @@ import {
   PaymentVerificationCard,
   type AdminProofItem,
 } from "@/components/admin/invoices/payment-verification-card";
+import {
+  NotificationLogTable,
+  type NotificationLogRow,
+} from "@/components/admin/notifications/notification-log-table";
+import { WhatsappActionButton } from "@/components/admin/notifications/whatsapp-action-button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -47,6 +52,7 @@ async function InvoiceDetailContent({
       project: { select: { id: true, name: true, serviceStatus: true } },
       lineItems: { orderBy: { createdAt: "asc" } },
       paymentProofs: { orderBy: { createdAt: "desc" } },
+      notificationLogs: { orderBy: { sentAt: "desc" }, take: 20 },
       verifiedBy: { select: { name: true, email: true } },
     },
   });
@@ -78,6 +84,29 @@ async function InvoiceDetailContent({
     createdAt: p.createdAt.toISOString(),
   }));
 
+  const notificationRows: NotificationLogRow[] = invoice.notificationLogs.map(
+    (log) => ({
+      id: log.id,
+      invoiceId: log.invoiceId,
+      invoiceNo: invoice.invoiceNo,
+      clientName: invoice.client.name,
+      channel: log.channel,
+      templateType: log.templateType,
+      recipient: log.recipient,
+      subject: log.subject,
+      status: log.status,
+      errorMessage: log.errorMessage,
+      sentAt: log.sentAt.toISOString(),
+    }),
+  );
+
+  const defaultWaTemplate =
+    invoice.status === "PAID"
+      ? "PAYMENT_APPROVED"
+      : displayStatus === "OVERDUE"
+        ? "GRACE_PERIOD"
+        : "INVOICE_ISSUED";
+
   return (
     <div className="space-y-6">
       <div className="space-y-3">
@@ -108,11 +137,19 @@ async function InvoiceDetailContent({
             </p>
           </div>
 
-          <InvoiceDetailActions
-            invoiceId={invoice.id}
-            invoiceNo={invoice.invoiceNo}
-            status={invoice.status}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            {invoice.status !== "DRAFT" && invoice.status !== "VOID" && (
+              <WhatsappActionButton
+                invoiceId={invoice.id}
+                templateType={defaultWaTemplate}
+              />
+            )}
+            <InvoiceDetailActions
+              invoiceId={invoice.id}
+              invoiceNo={invoice.invoiceNo}
+              status={invoice.status}
+            />
+          </div>
         </div>
       </div>
 
@@ -210,6 +247,13 @@ async function InvoiceDetailContent({
               </CardContent>
             </Card>
           )}
+
+          <div className="space-y-3">
+            <h2 className="text-sm font-semibold text-slate-900">
+              Riwayat Notifikasi Tagihan
+            </h2>
+            <NotificationLogTable logs={notificationRows} compact />
+          </div>
         </div>
 
         {/* Ringkasan Keuangan & Internal Margin */}

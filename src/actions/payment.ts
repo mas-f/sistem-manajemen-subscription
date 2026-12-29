@@ -5,6 +5,7 @@ import { z } from "zod";
 import { requireAdmin } from "@/lib/auth-guard";
 import { BILLING_CYCLE_MONTHS } from "@/lib/billing-cycle";
 import { addMonthsSafe } from "@/lib/invoice-calc";
+import { sendInvoiceNotificationEmail } from "@/lib/mailer";
 import { decimalToNumber } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
 
@@ -244,10 +245,21 @@ export async function confirmInvoicePaidAction(input: {
     return { success: false, error: txResult.error };
   }
 
+  // Best-effort: kirim email kuitansi lunas (kegagalan email tidak membatalkan transaksi)
+  try {
+    await sendInvoiceNotificationEmail({
+      invoiceId,
+      templateType: "PAYMENT_APPROVED",
+    });
+  } catch {
+    // Tercatat di NotificationLog jika gagal
+  }
+
   revalidatePath("/admin/tagihan");
   revalidatePath(`/admin/tagihan/${invoiceId}`);
   revalidatePath(`/admin/klien/${txResult.clientId}`);
   revalidatePath("/admin/audit");
+  revalidatePath("/admin/notifikasi");
   revalidatePath("/portal");
   revalidatePath("/portal/tagihan");
   revalidatePath(`/portal/tagihan/${invoiceId}`);
@@ -347,9 +359,21 @@ export async function rejectPaymentProofAction(input: {
     }),
   ]);
 
+  // Best-effort: kirim email alasan penolakan bukti transfer
+  try {
+    await sendInvoiceNotificationEmail({
+      invoiceId,
+      templateType: "PAYMENT_REJECTED",
+      rejectionReason,
+    });
+  } catch {
+    // Best-effort
+  }
+
   revalidatePath("/admin/tagihan");
   revalidatePath(`/admin/tagihan/${invoiceId}`);
   revalidatePath("/admin/audit");
+  revalidatePath("/admin/notifikasi");
   revalidatePath("/portal");
   revalidatePath("/portal/tagihan");
   revalidatePath(`/portal/tagihan/${invoiceId}`);

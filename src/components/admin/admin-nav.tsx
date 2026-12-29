@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Bell,
   Building2,
   ClipboardList,
   LayoutDashboard,
@@ -59,6 +60,11 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: "Sistem",
     items: [
+      {
+        href: "/admin/notifikasi",
+        label: "Notifikasi",
+        icon: Bell,
+      },
       {
         href: "/admin/audit",
         label: "Log Audit",

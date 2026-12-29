@@ -1,10 +1,19 @@
-import type { InvoiceLineItemType, SubscriptionCategory } from "@/generated/prisma/enums";
+import type {
+  InvoiceLineItemType,
+  NotificationTemplateType,
+  SubscriptionCategory,
+} from "@/generated/prisma/enums";
+import { daysUntilDate } from "@/lib/billing-cycle";
 import {
   calculateInvoiceTotals,
   computeBillingPeriod,
   getJakartaDateParts,
 } from "@/lib/invoice-calc";
 import { generateNextInvoiceNumber } from "@/lib/invoice-number";
+import {
+  sendInternalInfraRenewalEmail,
+  sendInvoiceNotificationEmail,
+} from "@/lib/mailer";
 import { decimalToNumber } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
 
@@ -21,6 +30,8 @@ export interface BillingCronResult {
   }>;
   skippedDuplicates: number;
   overdueCount: number;
+  remindersSent: number;
+  internalRenewalNotified: boolean;
 }
 
 function mapCategoryToLineItemType(
@@ -267,6 +278,16 @@ export async function runDailyBillingJob(params?: {
       });
 
       createdInvoices.push(result);
+
+      // Best-effort email pemberitahuan invoice baru terbit
+      try {
+        await sendInvoiceNotificationEmail({
+          invoiceId: result.id,
+          templateType: "INVOICE_ISSUED",
+        });
+      } catch {
+        // Best-effort: kegagalan email tidak membatalkan transaksi invoice
+      }
     } catch (error) {
       // Tangkap race condition unique constraint `(subscriptionItemId, billingPeriodKey)`
       const prismaCode =
@@ -278,6 +299,103 @@ export async function runDailyBillingJob(params?: {
         continue;
       }
       throw error;
+    }
+  }
+
+  // Pengingat H-14 / H-7 / H-3 / H+0 (GRACE_PERIOD) secara idempoten
+  const unpaidInvoices = await prisma.invoice.findMany({
+    where: { status: "UNPAID" },
+    select: { id: true, dueDate: true },
+  });
+
+  let remindersSent = 0;
+  for (const inv of unpaidInvoices) {
+    const daysLeft = daysUntilDate(inv.dueDate, now);
+    let templateType: Exclude<NotificationTemplateType, "INTERNAL_RENEWAL"> | null =
+      null;
+
+    if (daysLeft === 14) {
+      templateType = "REMINDER_H14";
+    } else if (daysLeft === 7) {
+      templateType = "REMINDER_H7";
+    } else if (daysLeft === 3) {
+      templateType = "REMINDER_H3";
+    } else if (daysLeft <= 0) {
+      templateType = "GRACE_PERIOD";
+    }
+
+    if (!templateType) continue;
+
+    // Cek NotificationLog agar pengingat invoiceId + templateType tidak pernah dikirim ganda
+    const alreadySent = await prisma.notificationLog.findFirst({
+      where: {
+        invoiceId: inv.id,
+        channel: "EMAIL",
+        templateType,
+        status: "SENT",
+      },
+      select: { id: true },
+    });
+
+    if (alreadySent) continue;
+
+    try {
+      const mailRes = await sendInvoiceNotificationEmail({
+        invoiceId: inv.id,
+        templateType,
+      });
+      if (mailRes.ok) {
+        remindersSent += 1;
+      }
+    } catch {
+      // Best-effort
+    }
+  }
+
+  // Ringkasan Internal Renewal VPS/Domain ke email admin jika ada aset <= 14 hari
+  let internalRenewalNotified = false;
+  const infraCutoff = new Date(now);
+  infraCutoff.setDate(infraCutoff.getDate() + 14);
+
+  const dueInfraAssets = await prisma.infraAsset.findMany({
+    where: { renewalDate: { lte: infraCutoff } },
+    orderBy: { renewalDate: "asc" },
+    select: {
+      label: true,
+      provider: true,
+      costAmount: true,
+      renewalDate: true,
+    },
+  });
+
+  if (dueInfraAssets.length > 0) {
+    const startOfToday = new Date(now);
+    startOfToday.setHours(0, 0, 0, 0);
+
+    const sentToday = await prisma.notificationLog.findFirst({
+      where: {
+        channel: "EMAIL",
+        templateType: "INTERNAL_RENEWAL",
+        status: "SENT",
+        sentAt: { gte: startOfToday },
+      },
+      select: { id: true },
+    });
+
+    if (!sentToday) {
+      try {
+        const res = await sendInternalInfraRenewalEmail({
+          assets: dueInfraAssets.map((a) => ({
+            label: a.label,
+            provider: a.provider,
+            costAmount: decimalToNumber(a.costAmount),
+            renewalDate: a.renewalDate,
+          })),
+        });
+        internalRenewalNotified = res.ok;
+      } catch {
+        // Best-effort
+      }
     }
   }
 
@@ -294,5 +412,7 @@ export async function runDailyBillingJob(params?: {
     createdInvoices,
     skippedDuplicates,
     overdueCount,
+    remindersSent,
+    internalRenewalNotified,
   };
 }
