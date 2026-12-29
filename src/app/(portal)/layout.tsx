@@ -1,5 +1,30 @@
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import Link from "next/link";
+import { LogOut } from "lucide-react";
+import { logoutAction } from "@/actions/auth";
+import { Button } from "@/components/ui/button";
+import { requireClient } from "@/lib/auth-guard";
+
+async function PortalHeaderUser() {
+  const clientUser = await requireClient();
+
+  return (
+    <div className="flex items-center gap-3">
+      <div className="hidden text-right sm:block">
+        <p className="text-xs font-medium text-slate-900">{clientUser.name}</p>
+        <p className="font-mono text-[11px] text-slate-500">
+          {clientUser.email}
+        </p>
+      </div>
+      <form action={logoutAction}>
+        <Button type="submit" variant="outline" size="sm">
+          <LogOut className="size-3.5" />
+          <span>Keluar</span>
+        </Button>
+      </form>
+    </div>
+  );
+}
 
 export default function PortalLayout({ children }: { children: ReactNode }) {
   return (
@@ -20,12 +45,9 @@ export default function PortalLayout({ children }: { children: ReactNode }) {
             </span>
           </Link>
 
-          <Link
-            href="/login"
-            className="text-xs font-medium text-slate-600 hover:text-slate-900 transition-colors"
-          >
-            Masuk
-          </Link>
+          <Suspense fallback={<div className="h-8 w-24" />}>
+            <PortalHeaderUser />
+          </Suspense>
         </div>
       </header>
 

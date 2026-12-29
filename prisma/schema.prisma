@@ -1,7 +1,14 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Get a free hosted Postgres database in seconds: `npx create-db`
+// =============================================================================
+// KelolaHub — Prisma Schema (PostgreSQL)
+//
+// Catatan Tipe Nominal Rupiah (IDR):
+// Seluruh kolom nominal uang menggunakan `Decimal @db.Decimal(15, 0)` (tanpa sen,
+// kapasitas hingga Rp 999 triliun) agar aman dari overflow `Int` 32-bit pada
+// akumulasi omzet/margin jangka panjang dan bebas floating-point drift.
+// Konversi ke `number` pada boundary server/UI dilakukan secara konsisten lewat
+// helper di `src/lib/money.ts`. Kolom durasi/persen non-pajak menggunakan `Int`,
+// sedangkan tarif pajak menggunakan `Decimal @db.Decimal(5, 2)`.
+// =============================================================================
 
 generator client {
   provider = "prisma-client"
@@ -10,4 +17,352 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+}
+
+enum UserRole {
+  ADMIN
+  CLIENT
+}
+
+enum ServiceStatus {
+  ACTIVE
+  GRACE_PERIOD
+  SUSPENDED
+}
+
+enum InfraAssetType {
+  VPS
+  DOMAIN
+  STORAGE
+  OTHER
+}
+
+enum BillingCycle {
+  MONTHLY
+  QUARTERLY
+  SEMIANNUAL
+  ANNUAL
+}
+
+enum SubscriptionCategory {
+  VPS_RECURRING
+  DOMAIN_RECURRING
+  BUNDLE_ALL_IN
+  OTHER_RECURRING
+}
+
+enum InvoiceStatus {
+  DRAFT
+  UNPAID
+  WAITING_VERIFICATION
+  PAID
+  VOID
+}
+
+enum InvoiceLineItemType {
+  VPS_RECURRING
+  DOMAIN_RECURRING
+  BUNDLE_ALL_IN
+  ADDON_FEATURE
+  CUSTOM
+}
+
+enum PaymentProofStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum NotificationChannel {
+  EMAIL
+  WHATSAPP_LINK
+}
+
+enum NotificationTemplateType {
+  INVOICE_ISSUED
+  REMINDER_H14
+  REMINDER_H7
+  REMINDER_H3
+  GRACE_PERIOD
+  SUSPENDED
+  PAYMENT_APPROVED
+  PAYMENT_REJECTED
+  INTERNAL_RENEWAL
+}
+
+enum NotificationStatus {
+  SENT
+  FAILED
+  GENERATED
+}
+
+model User {
+  id                 String    @id @default(cuid())
+  email              String    @unique
+  name               String
+  passwordHash       String
+  role               UserRole  @default(CLIENT)
+  clientId           String?
+  isActive           Boolean   @default(true)
+  mustChangePassword Boolean   @default(false)
+  lastLoginAt        DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  client           Client?        @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  verifiedInvoices Invoice[]      @relation("InvoiceVerifiedBy")
+  uploadedProofs   PaymentProof[] @relation("PaymentProofUploadedBy")
+  reviewedProofs   PaymentProof[] @relation("PaymentProofReviewedBy")
+  auditLogs        AuditLog[]     @relation("AuditLogActor")
+
+  @@index([clientId])
+  @@index([role, isActive])
+}
+
+model AppSettings {
+  id                     String   @id @default("default")
+  businessName           String
+  businessAddress        String   @default("")
+  businessEmail          String   @default("")
+  businessWhatsapp       String   @default("")
+  bankName               String   @default("")
+  bankAccountNumber      String   @default("")
+  bankAccountHolder      String   @default("")
+  isPkp                  Boolean  @default(false)
+  defaultTaxEnabled      Boolean  @default(false)
+  defaultTaxRatePercent  Decimal  @default(0) @db.Decimal(5, 2)
+  defaultGracePeriodDays Int      @default(5)
+  autoInvoiceDaysBefore  Int      @default(14)
+  invoicePrefix          String   @default("INV")
+  updatedAt              DateTime @updatedAt
+}
+
+model Client {
+  id        String   @id @default(cuid())
+  name      String
+  picName   String
+  whatsapp  String
+  email     String
+  address   String?
+  notes     String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users            User[]
+  projects         Project[]
+  invoices         Invoice[]
+  notificationLogs NotificationLog[]
+
+  @@index([isActive])
+}
+
+model Project {
+  id                String        @id @default(cuid())
+  clientId          String
+  name              String
+  appUrl            String?
+  description       String?
+  serviceStatus     ServiceStatus @default(ACTIVE)
+  gracePeriodDays   Int           @default(5)
+  statusReason      String?
+  statusUpdatedAt   DateTime?
+  initialBuildPrice Decimal?      @db.Decimal(15, 0)
+  handoverDate      DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  client            Client             @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  infraLinks        ProjectInfraLink[]
+  subscriptionItems SubscriptionItem[]
+  invoices          Invoice[]
+
+  @@index([clientId])
+  @@index([serviceStatus])
+}
+
+model InfraAsset {
+  id               String         @id @default(cuid())
+  type             InfraAssetType
+  provider         String
+  label            String
+  hostnameOrDomain String
+  costAmount       Decimal        @db.Decimal(15, 0)
+  billingCycle     BillingCycle
+  renewalDate      DateTime
+  /// Referensi lokasi kredensial di password manager (DILARANG menyimpan password SSH/root asli).
+  credentialRef    String?
+  notes            String?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  projectLinks      ProjectInfraLink[]
+  subscriptionItems SubscriptionItem[]
+
+  @@index([type])
+  @@index([renewalDate])
+}
+
+model ProjectInfraLink {
+  id                String   @id @default(cuid())
+  projectId         String
+  infraAssetId      String
+  costAllocationPct Int      @default(100)
+  createdAt         DateTime @default(now())
+
+  project    Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  infraAsset InfraAsset @relation(fields: [infraAssetId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, infraAssetId])
+  @@index([infraAssetId])
+}
+
+model SubscriptionItem {
+  id              String               @id @default(cuid())
+  projectId       String
+  infraAssetId    String?
+  category        SubscriptionCategory
+  label           String
+  priceAmount     Decimal              @db.Decimal(15, 0)
+  costAmount      Decimal              @db.Decimal(15, 0)
+  billingCycle    BillingCycle
+  nextBillingDate DateTime
+  isActive        Boolean              @default(true)
+  notes           String?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  project          Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  infraAsset       InfraAsset?       @relation(fields: [infraAssetId], references: [id], onDelete: SetNull)
+  invoiceLineItems InvoiceLineItem[]
+
+  @@index([projectId])
+  @@index([infraAssetId])
+  @@index([isActive, nextBillingDate])
+}
+
+model Invoice {
+  id               String        @id @default(cuid())
+  invoiceNo        String        @unique
+  clientId         String
+  projectId        String?
+  status           InvoiceStatus @default(DRAFT)
+  issueDate        DateTime
+  dueDate          DateTime
+  subtotalAmount   Decimal       @db.Decimal(15, 0)
+  taxEnabled       Boolean       @default(false)
+  taxRatePercent   Decimal       @default(0) @db.Decimal(5, 2)
+  taxAmount        Decimal       @default(0) @db.Decimal(15, 0)
+  totalAmount      Decimal       @db.Decimal(15, 0)
+  totalCostAmount  Decimal       @default(0) @db.Decimal(15, 0)
+  paymentFeeAmount Decimal       @default(0) @db.Decimal(15, 0)
+  notes            String?
+  paidAt           DateTime?
+  verifiedById     String?
+  voidReason       String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  client           Client            @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  project          Project?          @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  verifiedBy       User?             @relation("InvoiceVerifiedBy", fields: [verifiedById], references: [id], onDelete: SetNull)
+  lineItems        InvoiceLineItem[]
+  paymentProofs    PaymentProof[]
+  notificationLogs NotificationLog[]
+
+  @@index([clientId, status])
+  @@index([projectId])
+  @@index([status, dueDate])
+}
+
+model InvoiceLineItem {
+  id                 String              @id @default(cuid())
+  invoiceId          String
+  subscriptionItemId String?
+  itemType           InvoiceLineItemType
+  description        String
+  quantity           Int                 @default(1)
+  unitPrice          Decimal             @db.Decimal(15, 0)
+  lineTotal          Decimal             @db.Decimal(15, 0)
+  costSnapshotAmount Decimal             @default(0) @db.Decimal(15, 0)
+  billingCycle       BillingCycle?
+  periodStart        DateTime?
+  periodEnd          DateTime?
+  billingPeriodKey   String?
+  createdAt          DateTime            @default(now())
+
+  invoice          Invoice           @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  subscriptionItem SubscriptionItem? @relation(fields: [subscriptionItemId], references: [id], onDelete: SetNull)
+
+  @@unique([subscriptionItemId, billingPeriodKey])
+  @@index([invoiceId])
+}
+
+model PaymentProof {
+  id              String             @id @default(cuid())
+  invoiceId       String
+  uploadedById    String
+  transferAmount  Decimal            @db.Decimal(15, 0)
+  senderBank      String
+  senderName      String
+  transferDate    DateTime
+  fileKey         String
+  fileName        String
+  mimeType        String
+  fileSizeBytes   Int
+  notes           String?
+  status          PaymentProofStatus @default(PENDING)
+  rejectionReason String?
+  reviewedById    String?
+  reviewedAt      DateTime?
+  createdAt       DateTime           @default(now())
+
+  invoice    Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  uploadedBy User    @relation("PaymentProofUploadedBy", fields: [uploadedById], references: [id], onDelete: Restrict)
+  reviewedBy User?   @relation("PaymentProofReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([invoiceId, status])
+  @@index([uploadedById])
+}
+
+model NotificationLog {
+  id           String                   @id @default(cuid())
+  invoiceId    String?
+  clientId     String
+  channel      NotificationChannel
+  templateType NotificationTemplateType
+  recipient    String
+  subject      String?
+  status       NotificationStatus
+  errorMessage String?
+  sentAt       DateTime                 @default(now())
+
+  invoice Invoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  client  Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId, sentAt])
+  @@index([invoiceId])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  actorUserId String?
+  actorLabel  String
+  action      String
+  entityType  String
+  entityId    String
+  beforeJson  Json?
+  afterJson   Json?
+  reason      String?
+  createdAt   DateTime @default(now())
+
+  actorUser User? @relation("AuditLogActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+model InvoiceSequence {
+  year       Int @id
+  lastNumber Int @default(0)
 }
